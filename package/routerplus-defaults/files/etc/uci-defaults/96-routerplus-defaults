@@ -29,11 +29,16 @@ ZONENAME="Africa/Cairo"
 	uci -q commit system
 }
 
-[ -z "$(uci -q get system.@system[0].timezone)" ] && {
+# /bin/config_generate writes timezone 'UTC' on a fresh overlay, so the
+# stock value is UTC and not empty: an empty test here never fired and every
+# router kept UTC. Anything that is not UTC was set on purpose and stays.
+case "$(uci -q get system.@system[0].timezone)" in
+"" | UTC)
 	uci -q set system.@system[0].timezone="$TIMEZONE"
 	uci -q set system.@system[0].zonename="$ZONENAME"
 	uci -q commit system
-}
+	;;
+esac
 
 # The stock banner is the OpenWrt ASCII art with the build string in it. Ours
 # carries the name and nothing else, so the firmware line on the status page
