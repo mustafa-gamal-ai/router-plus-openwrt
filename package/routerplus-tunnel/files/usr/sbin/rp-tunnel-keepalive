@@ -1,0 +1,25 @@
+#!/bin/sh
+# Dial the management tunnel and keep it dialled.
+#
+# A router that cannot reach the concentrator is a router nobody can log
+# into, so this never gives up. The wait doubles from 20 s to a 5 minute
+# ceiling while the dial keeps failing and drops back to 20 s once the
+# interface is up, so a wrong password or a stale DDNS record does not turn
+# into a request every few seconds from every router.
+
+IFACE=rp_tunnel
+delay=20
+
+while :; do
+	if ubus call network.interface.$IFACE status 2>/dev/null | grep -q '"up": true'; then
+		delay=20
+	else
+		# down first: an auth failure leaves the interface blocked against
+		# restarts, and only a down clears that.
+		ubus call network.interface.$IFACE down >/dev/null 2>&1
+		ubus call network.interface.$IFACE up >/dev/null 2>&1
+		delay=$((delay * 2))
+		[ "$delay" -gt 300 ] && delay=300
+	fi
+	sleep "$delay"
+done

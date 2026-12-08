@@ -1,0 +1,133 @@
+#!/bin/sh
+# Router+ first-boot management tunnel.
+#
+# Runs on a fresh overlay: first flash, the reset button (factory reset), and
+# also after a keep-settings sysupgrade, because /etc/init.d/boot runs every
+# file in /etc/uci-defaults from /rom and the old overlay's deletions do not
+# come back with the backup. Everything it writes lands in /etc/config, which
+# sysupgrade keeps, so the only thing it has to survive is the overlay being
+# wiped.
+#
+# It does not dial anything itself: uci-defaults run at START=10, before the
+# network exists. It writes the interface, the zone and the SSH binding, and
+# the supervisor in /etc/init.d/routerplus-tunnel starts the dial.
+
+# ---- decisions still open, one line each --------------------------------
+SERVER="firstconnection.kozow.com"
+PASSWORD="01000"        # v2 value, identical on every router, and it is in the image
+NAME_MODE="mac"         # mac: stable per device, so a reset comes back as the same router.
+TUNNEL_ONLY=1           # 1: no SSH or LuCI from the LAN or the WAN, tunnel only.
+# -------------------------------------------------------------------------
+
+[ -f /etc/config/network ] || exit 1
+
+# The tunnel name. v2 drew two digits, so only 90 names existed and the
+# server could not tell routers apart. mac gives a name that follows the
+# device and survives every reset.
+tunnel_name() {
+	if [ "$NAME_MODE" = "mac" ]; then
+		for dev in eth0 eth1; do
+			mac=$(cat /sys/class/net/$dev/address 2>/dev/null | tr -d ':')
+			[ ${#mac} -eq 12 ] || continue
+			echo "no-config-ap${mac#??????}"
+			return 0
+		done
+		return 1
+	fi
+	rnd=$(hexdump -n1 -e '1/1 "%u"' /dev/urandom 2>/dev/null)
+	echo "no-config-ap$(printf '%02d' $((rnd % 90 + 10)))"
+}
+
+# The interface is written once and then left alone: a keep-settings upgrade
+# keeps it, and its name and password are the router's identity.
+#
+# Three options keep the tunnel a management path and nothing more:
+# defaultroute 0 and nodefaultroute stop pppd from making it the LAN's way
+# out, and peerdns 0 stops it from overwriting the site's resolv.conf. The
+# dial itself resolves the DDNS name through the site's own DNS, and the
+# supervisor retries when that is not up yet.
+if ! uci -q get network.rp_tunnel >/dev/null; then
+	name=$(tunnel_name) || exit 1
+	uci -q batch <<-EOF
+		set network.rp_tunnel=interface
+		set network.rp_tunnel.proto='sstp'
+		set network.rp_tunnel.server='$SERVER'
+		set network.rp_tunnel.username='$name'
+		set network.rp_tunnel.password='$PASSWORD'
+		set network.rp_tunnel.defaultroute='0'
+		set network.rp_tunnel.peerdns='0'
+		set network.rp_tunnel.sstp_options='--save-server-route'
+		set network.rp_tunnel.pppd_options='nodefaultroute'
+		set network.rp_tunnel.auto='1'
+		commit network
+	EOF
+fi
+
+# The tunnel's own zone. This is the only way in.
+uci -q show firewall | grep -q "\.name='tunnel'" || uci -q batch <<-EOF
+	add firewall zone
+	set firewall.@zone[-1].name='tunnel'
+	set firewall.@zone[-1].input='ACCEPT'
+	set firewall.@zone[-1].output='ACCEPT'
+	set firewall.@zone[-1].forward='REJECT'
+	add_list firewall.@zone[-1].network='rp_tunnel'
+	commit firewall
+EOF
+
+if [ "$TUNNEL_ONLY" = "1" ]; then
+	# SSH answers on the tunnel address only.
+	[ "$(uci -q get dropbear.@dropbear[0].Interface)" = "rp_tunnel" ] || {
+		uci -q set dropbear.@dropbear[0].Interface='rp_tunnel'
+		uci -q commit dropbear
+	}
+
+	# LuCI listens on 0.0.0.0:80 and :443, so close those two from the LAN.
+	# The captive portal is on uspot's own UAM port (3990), not on 80, so
+	# this does not touch it. DHCP and DNS stay open.
+	for port in 80 443; do
+		want="RouterPlus-NoLanMgmt-$port"
+		have=""
+		i=0
+		while uci -q get "firewall.@rule[$i]" >/dev/null 2>&1; do
+			[ "$(uci -q get "firewall.@rule[$i].name")" = "$want" ] && have=1
+			i=$((i + 1))
+		done
+		[ -n "$have" ] || uci -q batch <<-EOF
+			add firewall rule
+			set firewall.@rule[-1].name='$want'
+			set firewall.@rule[-1].src='lan'
+			set firewall.@rule[-1].proto='tcp'
+			set firewall.@rule[-1].dest_port='$port'
+			set firewall.@rule[-1].target='REJECT'
+			commit firewall
+		EOF
+	done
+fi
+
+# A router upgraded from v2 still carries the three rules that published SSH
+# and LuCI to the internet. They are also what made the tunnel reachable, so
+# the zone above has to exist before they go. Deleting by index shifts the
+# ones after it, so the indices are collected first and deleted highest
+# first, in one uci process.
+indices=""
+i=0
+while uci -q get "firewall.@rule[$i]" >/dev/null 2>&1; do
+	case "$(uci -q get "firewall.@rule[$i].name")" in
+	Router-Plus-Firewall-22|Router-Plus-Firewall-80|Router-Plus-Firewall-443)
+		indices="$indices $i"
+		;;
+	esac
+	i=$((i + 1))
+done
+
+if [ -n "$indices" ]; then
+	{
+		for idx in $(echo $indices | tr ' ' '\n' | sort -rn); do
+			echo "delete firewall.@rule[$idx]"
+		done
+		echo "commit firewall"
+	} | uci -q batch
+fi
+
+/etc/init.d/routerplus-tunnel enable
+exit 0

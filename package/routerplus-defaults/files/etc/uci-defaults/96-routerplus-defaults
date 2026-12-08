@@ -1,0 +1,53 @@
+#!/bin/sh
+# Router+ field defaults, from the image's own defaults.
+#
+# These are the settings the v2 provisioning script used to write on every
+# router. They are applied here instead, so a factory reset or a flash brings
+# them back with no human step.
+#
+# Every value is written only where it is still the stock default, so a
+# technician who set a different LAN address or hostname on a site keeps it,
+# including across a keep-settings sysupgrade, which re-runs this file.
+
+LAN_IP="192.168.182.1"
+HOSTNAME="Router-Plus"
+TIMEZONE="EET-2EEST,M4.5.5/0,M10.5.4/24"
+ZONENAME="Africa/Cairo"
+
+[ -f /etc/config/network ] || exit 1
+[ -f /etc/config/system ] || exit 1
+
+# The board default is 192.168.1.1, which is also the default of most ISP
+# modems, so leaving it collides with the modem on every install.
+[ "$(uci -q get network.lan.ipaddr)" = "192.168.1.1" ] && {
+	uci -q set network.lan.ipaddr="$LAN_IP"
+	uci -q commit network
+}
+
+[ "$(uci -q get system.@system[0].hostname)" = "OpenWrt" ] && {
+	uci -q set system.@system[0].hostname="$HOSTNAME"
+	uci -q commit system
+}
+
+[ -z "$(uci -q get system.@system[0].timezone)" ] && {
+	uci -q set system.@system[0].timezone="$TIMEZONE"
+	uci -q set system.@system[0].zonename="$ZONENAME"
+	uci -q commit system
+}
+
+# The stock banner is the OpenWrt ASCII art with the build string in it. Ours
+# carries the name and nothing else, so the firmware line on the status page
+# stays the only place a version is written.
+if grep -q 'OpenWrt' /etc/banner 2>/dev/null; then
+	cat >/etc/banner <<'EOF'
+   Router+
+   ------------------------------------------------------
+   management: tunnel only
+   ------------------------------------------------------
+EOF
+fi
+
+# The wireless hook is an init script, so it has to be enabled to run.
+[ -x /etc/init.d/routerplus-defaults ] && /etc/init.d/routerplus-defaults enable
+
+exit 0

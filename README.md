@@ -1,0 +1,155 @@
+# Router+ OpenWrt packages
+
+Custom feed for the Router+ router images. Everything here is ours: the
+first-boot tunnel and the field defaults. The build tree
+(`openwrt-capl6000-2305`) holds only the device port and the build script, and
+pulls these in as a feed.
+
+Consumed as an OpenWrt feed:
+
+```
+src-git routerplus https://github.com/mustafa-gamal-ai/router-plus-openwrt.git^v0.1.0
+```
+
+## Packages
+
+### routerplus-tunnel
+
+Brings the management tunnel up from the image's own defaults, so a router
+that was factory reset or upgraded comes back without anyone touching it.
+
+- `files/etc/uci-defaults/95-routerplus-tunnel` runs on a fresh overlay: first
+  flash, the reset button, and also after a keep-settings sysupgrade, because
+  `/etc/init.d/boot` runs every file in `/etc/uci-defaults` from `/rom` and the
+  old overlay's deletions do not come back with the backup. It writes
+  `network.rp_tunnel` (proto `sstp`), a firewall zone for it, the SSH binding
+  and the LAN blocks that keep LuCI and SSH off the local network. It is
+  idempotent.
+- It deletes the three v2 rules (`Router-Plus-Firewall-22`, `-80`, `-443`,
+  each `src '*'`) that published SSH and LuCI to the internet. Those rules were
+  also what made the tunnel reachable, so the tunnel zone is created first and
+  the rules are deleted second.
+- `files/etc/init.d/routerplus-tunnel` and `files/usr/sbin/rp-tunnel-keepalive`
+  re-dial with backoff. netifd never retries a failed proto handler, and a
+  router nobody can log into would otherwise stay down.
+
+Three switches at the top of `95-routerplus-tunnel`:
+
+| switch | value | why |
+| --- | --- | --- |
+| `PASSWORD` | `01000` | fixed and identical on every router, by the client's decision. It is in the image. |
+| `NAME_MODE` | `mac` | the tunnel name is derived from the device MAC, so a reset comes back as the same router and the server can tell which one it is. v2 drew two digits, so only 90 names existed and two routers could knock each other off. |
+| `TUNNEL_ONLY` | `1` | no SSH or LuCI from the LAN or the WAN. The tunnel is the only way in. |
+
+The interface is written once and left alone, so a keep-settings upgrade keeps
+the router's identity.
+
+The tunnel is a management path only: `defaultroute 0`, `nodefaultroute` and
+`peerdns 0` mean it never becomes the LAN's default route and never takes over
+the site's `resolv.conf`. `--save-server-route` keeps the way back to the
+server.
+
+### routerplus-defaults
+
+The settings the v2 provisioning script used to set, applied from the image's
+defaults. Each one is written only where the value is still the stock default.
+
+| what | value | stock value it replaces | where |
+| --- | --- | --- | --- |
+| LAN address | `192.168.182.1` | `192.168.1.1`, which collides with the ISP modem | `96-routerplus-defaults` |
+| hostname | `Router-Plus` | `OpenWrt` | `96-routerplus-defaults` |
+| timezone | `EET-2EEST,M4.5.5/0,M10.5.4/24`, Africa/Cairo | empty | `96-routerplus-defaults` |
+| banner | `Router+`, no version in it | the OpenWrt ASCII banner | `96-routerplus-defaults` |
+| SSID | `Router Plus` | `OpenWrt` | `etc/init.d/routerplus-defaults` |
+| country | `EG` on every radio | unset (world domain) | `etc/init.d/routerplus-defaults` |
+| radios | enabled | as detected | `etc/init.d/routerplus-defaults` |
+| encryption | `none` (portal authenticates) | none | `etc/init.d/routerplus-defaults` |
+| disassoc_low_ack | `1` | unset | `etc/init.d/routerplus-defaults` |
+
+The wireless part runs from an init script at `START=99` because
+`/etc/config/wireless` does not exist when uci-defaults run: it is generated
+from the detected radios. That script leaves the whole file alone unless an
+interface still carries the generated SSID, so a site that renamed it keeps
+everything.
+
+`ENCRYPTION` is the single switch for a key instead of an open network; set it
+to `psk2` and fill `KEY`. Nothing else in the file moves.
+
+WPS is not configured anywhere because `wpad-basic-mbedtls` has no WPS option
+compiled in; the option is absent from the binary, so there is nothing to turn
+off.
+
+## What a factory reset restores, and what it leaves alone
+
+A reset wipes the overlay, so there is no site value left to preserve: the
+image's defaults are all that remain. A keep-settings sysupgrade is the
+opposite case, and there every value a technician changed survives because the
+hook only touches stock values.
+
+- restored by a reset: LAN address, hostname, timezone, banner, SSID, country,
+  radio state, encryption, disassoc_low_ack, the tunnel and its firewall zone.
+- left alone by an upgrade: anything no longer at its stock value, plus
+  `/etc/config` as a whole, `/etc/dropbear`, `/etc/rc.local`, `/etc/crontabs`.
+
+So a site where the technician renamed the SSID comes back from a reset as
+`Router Plus`, not under its old name. A keep-settings upgrade keeps the
+technician's name.
+
+## Regulatory (country EG)
+
+`country EG` is applied to every radio. From the `wireless-regdb` the image
+ships (2025.07.10), Egypt allows:
+
+```
+(2402 - 2483.5 @ 40), (100 mW), NO-OUTDOOR
+(5150 - 5250 @ 80), (200 mW), AUTO-BW, NO-OUTDOOR
+(5250 - 5350 @ 80), (100 mW), DFS, AUTO-BW, NO-OUTDOOR
+(5925 - 6425 @ 320), (250 mW), NO-OUTDOOR
+```
+
+Two things follow. Every band is indoor-only, so an outdoor mount is outside
+the rules whatever the radio is set to. And Egypt does not list 5470-5725 or
+5725-5875 at all, so a 5 GHz board left on a US or EU domain would transmit on
+channels that are not permitted here. The CAPL-6000 has one 2.4 GHz radio
+(AR9287), so on this board the country code fixes the 2.4 GHz set at 20 dBm
+EIRP and channels 1 to 13.
+
+ath9k also reads a regulatory hint from the board's EEPROM, and the effective
+set is the intersection of that and the country option, so it is worth reading
+`iw reg get` and `iw list` on a unit rather than assuming.
+
+## Known limitation: two units on one site
+
+Every unit ships the same SSID on every radio, and `wpad-basic-mbedtls` has no
+802.11r, 802.11k or 802.11v, so there is no fast roaming. On a single-router
+site that costs nothing. On a site with two units on one LAN a client can hold
+a weak AP instead of moving to the near one.
+
+Three options, in order of how much they change:
+
+1. Accept it. One name, no package change. Right for every site with one unit.
+2. A per-MAC suffix (`Router Plus-A1B2`), so the two names differ. Cheap, but
+   it looks odd on a customer-facing SSID and clients still will not roam.
+3. Swap `wpad-basic-mbedtls` for `wpad-mbedtls` and enable 802.11r. Real
+   roaming, but it is a package change and a decision, not a default.
+
+This is a decision for a site that actually has two units, not something to
+settle in the image.
+
+## Proof on a device
+
+The route and DNS behaviour is set explicitly, but it is only proven on a
+router running the image:
+
+```
+ip route show default          # one default, via the WAN gateway, no ppp device
+ip route get 8.8.8.8           # resolves through the WAN gateway
+cat /tmp/resolv.conf.d/resolv.conf.auto   # still the WAN's servers, tunnel up
+iw reg get                     # country EG, and the channel set it allows
+```
+
+## Pinning
+
+Tags are immutable here. The build tree points at a tag, never at a branch, so
+a rebuild from what is written down produces the same packages. To change the
+packages: commit, tag, and move the build tree's pin in its own commit.
