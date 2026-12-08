@@ -11,12 +11,24 @@ IFACE=rp_tunnel
 delay=20
 
 while :; do
-	if ubus call network.interface.$IFACE status 2>/dev/null | grep -q '"up": true'; then
+	# The uci-defaults hook writes the interface. If it is not there (the hook
+	# gave up on the MAC, or somebody removed it) there is nothing to dial, and
+	# spinning on a name netifd has never heard of only fills the log.
+	if ! uci -q get "network.$IFACE" >/dev/null; then
+		logger -t routerplus-tunnel "network.$IFACE is missing; not dialling"
+		sleep 300
+		continue
+	fi
+
+	if ubus call network.interface.$IFACE status 2>/dev/null |
+		grep -q '"up": *true'; then
 		delay=20
 	else
 		# down first: an auth failure leaves the interface blocked against
-		# restarts, and only a down clears that.
+		# restarts, and only a down clears that. The gap lets netifd finish the
+		# teardown, or the up lands on a dying interface and is dropped.
 		ubus call network.interface.$IFACE down >/dev/null 2>&1
+		sleep 2
 		ubus call network.interface.$IFACE up >/dev/null 2>&1
 		delay=$((delay * 2))
 		[ "$delay" -gt 300 ] && delay=300
