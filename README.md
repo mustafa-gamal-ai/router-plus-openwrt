@@ -22,9 +22,8 @@ that was factory reset or upgraded comes back without anyone touching it.
   flash, the reset button, and also after a keep-settings sysupgrade, because
   `/etc/init.d/boot` runs every file in `/etc/uci-defaults` from `/rom` and the
   old overlay's deletions do not come back with the backup. It writes
-  `network.rp_tunnel` (proto `sstp`), a firewall zone for it, the SSH binding
-  and the LAN blocks that keep LuCI and SSH off the local network. It is
-  idempotent.
+  `network.rp_tunnel` (proto `sstp`), a firewall zone for it, and the LAN
+  rules that keep LuCI and SSH off the local network. It is idempotent.
 - It deletes the three v2 rules (`Router-Plus-Firewall-22`, `-80`, `-443`,
   each `src '*'`) that published SSH and LuCI to the internet. Those rules were
   also what made the tunnel reachable, so the tunnel zone is created first and
@@ -78,6 +77,26 @@ to `psk2` and fill `KEY`. Nothing else in the file moves.
 WPS is not configured anywhere because `wpad-basic-mbedtls` has no WPS option
 compiled in; the option is absent from the binary, so there is nothing to turn
 off.
+
+## Open item: port 22 and the firewall zone
+
+SSH listens on every interface and the firewall closes it: 22, 80 and 443 are
+rejected from `lan`, the `wan` zone already rejects input, and the tunnel zone
+accepts. This replaced an earlier build that pinned dropbear to `rp_tunnel`,
+because a bind to an interface that is down leaves SSH unreachable from
+anywhere, including the tunnel that comes back later.
+
+What is not settled: whichever zone accepts input also exposes 22. The zone
+uspot creates for the captive network, when Stage 2 lands, is the one to look
+at. Check it on the first router that runs Stage 2:
+
+    uci show firewall | grep -A8 "name='captive'"
+    # then, from a client on the captive network:
+    nc -v <router address> 22
+
+If that zone accepts input broadly, either narrow its rules or bind SSH per
+interface again: dropbear starts one instance per `config dropbear` section,
+so a second section can bind a second interface without reopening the LAN.
 
 ## What a factory reset restores, and what it leaves alone
 

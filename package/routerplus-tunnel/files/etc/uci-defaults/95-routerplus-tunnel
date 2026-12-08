@@ -75,16 +75,19 @@ uci -q show firewall | grep -q "\.name='tunnel'" || uci -q batch <<-EOF
 EOF
 
 if [ "$TUNNEL_ONLY" = "1" ]; then
-	# SSH answers on the tunnel address only.
-	[ "$(uci -q get dropbear.@dropbear[0].Interface)" = "rp_tunnel" ] || {
-		uci -q set dropbear.@dropbear[0].Interface='rp_tunnel'
-		uci -q commit dropbear
-	}
+	# SSH listens on every interface and the firewall closes it, rather than
+	# dropbear being pinned to rp_tunnel. A bind to an interface that is not
+	# up is worse than useless: the address it bound to disappears with the
+	# tunnel and SSH is then unreachable from anywhere, including the tunnel
+	# that comes back later. The firewall is the honest place to close it.
+	uci -q delete dropbear.@dropbear[0].Interface >/dev/null 2>&1
+	uci -q commit dropbear >/dev/null 2>&1
 
-	# LuCI listens on 0.0.0.0:80 and :443, so close those two from the LAN.
+	# LuCI listens on 0.0.0.0:80 and :443, so close those two from the LAN,
+	# and 22 with them so SSH is reachable over a tunnel only.
 	# The captive portal is on uspot's own UAM port (3990), not on 80, so
 	# this does not touch it. DHCP and DNS stay open.
-	for port in 80 443; do
+	for port in 80 443 22; do
 		want="RouterPlus-NoLanMgmt-$port"
 		have=""
 		i=0
