@@ -40,17 +40,12 @@ case "$(uci -q get system.@system[0].timezone)" in
 	;;
 esac
 
-# The stock banner is the OpenWrt ASCII art with the build string in it. Ours
-# carries the name and nothing else, so the firmware line on the status page
-# stays the only place a version is written.
-if grep -q 'OpenWrt' /etc/banner 2>/dev/null; then
-	cat >/etc/banner <<'EOF'
-   Router+
-   ------------------------------------------------------
-   management: tunnel only
-   ------------------------------------------------------
-EOF
-fi
+# No banner rewrite: the stock /etc/banner is the ASCII art plus a "%D %V, %C"
+# line, and the image build substitutes %D with CONFIG_VERSION_DIST, so it
+# already reads "Router+ 23.05.6, r24232-..." before this hook runs. A grep for
+# 'OpenWrt' here never matched, and replacing the file would have thrown the
+# version line away. To ship the short banner instead, write it unconditionally
+# and accept that the banner then carries no version.
 
 # The wireless hook is an init script, so it has to be enabled to run.
 [ -x /etc/init.d/routerplus-defaults ] && /etc/init.d/routerplus-defaults enable
