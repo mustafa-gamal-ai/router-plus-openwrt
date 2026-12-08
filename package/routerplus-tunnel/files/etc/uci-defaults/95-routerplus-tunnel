@@ -78,8 +78,19 @@ if ! uci -q get network.rp_tunnel >/dev/null; then
 	EOF
 fi
 
-# The tunnel's own zone. This is the only way in.
-uci -q show firewall | grep -q "\.name='tunnel'" || uci -q batch <<-EOF
+# The tunnel's own zone. This is the only way in, so it has to carry
+# rp_tunnel and not merely be called 'tunnel': a config that already has a
+# zone by that name (an older build, or a run that stopped half way) would
+# otherwise leave the tunnel with no way in at all.
+zone_idx=""
+i=0
+while uci -q get "firewall.@zone[$i]" >/dev/null 2>&1; do
+	[ "$(uci -q get "firewall.@zone[$i].name")" = "tunnel" ] && zone_idx=$i
+	i=$((i + 1))
+done
+
+if [ -z "$zone_idx" ]; then
+	uci -q batch <<-EOF
 	add firewall zone
 	set firewall.@zone[-1].name='tunnel'
 	set firewall.@zone[-1].input='ACCEPT'
@@ -87,7 +98,14 @@ uci -q show firewall | grep -q "\.name='tunnel'" || uci -q batch <<-EOF
 	set firewall.@zone[-1].forward='REJECT'
 	add_list firewall.@zone[-1].network='rp_tunnel'
 	commit firewall
-EOF
+	EOF
+elif ! uci -q show "firewall.@zone[$zone_idx].network" 2>/dev/null |
+	grep -q "rp_tunnel"; then
+	uci -q batch <<-EOF
+	add_list firewall.@zone[$zone_idx].network='rp_tunnel'
+	commit firewall
+	EOF
+fi
 
 if [ "$TUNNEL_ONLY" = "1" ]; then
 	# SSH listens on every interface and the firewall closes it, rather than
