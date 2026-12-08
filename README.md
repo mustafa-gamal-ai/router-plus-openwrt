@@ -8,7 +8,7 @@ pulls these in as a feed.
 Consumed as an OpenWrt feed:
 
 ```
-src-git routerplus https://github.com/mustafa-gamal-ai/router-plus-openwrt.git^v0.1.0
+src-git routerplus https://github.com/mustafa-gamal-ai/router-plus-openwrt.git^v0.1.1
 ```
 
 ## Packages
@@ -57,7 +57,7 @@ defaults. Each one is written only where the value is still the stock default.
 | --- | --- | --- | --- |
 | LAN address | `192.168.182.1` | `192.168.1.1`, which collides with the ISP modem | `96-routerplus-defaults` |
 | hostname | `Router-Plus` | `OpenWrt` | `96-routerplus-defaults` |
-| timezone | `EET-2EEST,M4.5.5/0,M10.5.4/24`, Africa/Cairo | empty | `96-routerplus-defaults` |
+| timezone | `EET-2EEST,M4.5.5/0,M10.5.4/24`, Africa/Cairo | `UTC` | `96-routerplus-defaults` |
 | banner | `Router+`, no version in it | the OpenWrt ASCII banner | `96-routerplus-defaults` |
 | SSID | `Router Plus` | `OpenWrt` | `etc/init.d/routerplus-defaults` |
 | country | `EG` on every radio | unset (world domain) | `etc/init.d/routerplus-defaults` |
@@ -67,8 +67,8 @@ defaults. Each one is written only where the value is still the stock default.
 
 The wireless part runs from an init script at `START=99` because
 `/etc/config/wireless` does not exist when uci-defaults run: it is generated
-from the detected radios. That script leaves the whole file alone unless an
-interface still carries the generated SSID, so a site that renamed it keeps
+from the detected radios. That script leaves the whole file alone unless every
+interface still carries the generated SSID, so a site that renamed one keeps
 everything.
 
 `ENCRYPTION` is the single switch for a key instead of an open network; set it
