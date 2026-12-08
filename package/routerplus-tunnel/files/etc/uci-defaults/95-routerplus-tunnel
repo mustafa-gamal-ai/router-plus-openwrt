@@ -116,25 +116,56 @@ if [ "$TUNNEL_ONLY" = "1" ]; then
 	uci -q delete dropbear.@dropbear[0].Interface >/dev/null 2>&1
 	uci -q commit dropbear >/dev/null 2>&1
 
+	# Port 22 is closed only on a router whose tunnel has dialled at least
+	# once. Until then the rule exists but starts disabled, so a unit that
+	# cannot reach the concentrator keeps an SSH door on the LAN for a window
+	# after each boot: the supervisor closes it after WINDOW seconds if no dial
+	# succeeds, and the first successful dial closes it at once. Without that,
+	# a router whose tunnel never comes up has no way in at all short of
+	# failsafe or a factory reset.
+	PROVEN=/etc/routerplus/tunnel-proven
+	ssh_closed=0
+	if [ -f "$PROVEN" ] &&
+		[ "$(sed -n 's/^name=//p' "$PROVEN")" = "$(uci -q get network.rp_tunnel.username)" ] &&
+		[ "$(sed -n 's/^server=//p' "$PROVEN")" = "$(uci -q get network.rp_tunnel.server)" ]; then
+		ssh_closed=1
+	fi
+
 	# LuCI listens on 0.0.0.0:80 and :443, so close those two from the LAN,
 	# and 22 with them so SSH is reachable over a tunnel only.
 	# The captive portal is on uspot's own UAM port (3990), not on 80, so
 	# this does not touch it. DHCP and DNS stay open.
 	for port in 80 443 22; do
 		want="RouterPlus-NoLanMgmt-$port"
+		enabled=1
+		[ "$port" = "22" ] && enabled=$ssh_closed
+
 		have=""
 		i=0
 		while uci -q get "firewall.@rule[$i]" >/dev/null 2>&1; do
-			[ "$(uci -q get "firewall.@rule[$i].name")" = "$want" ] && have=1
+			[ "$(uci -q get "firewall.@rule[$i].name")" = "$want" ] && have=$i
 			i=$((i + 1))
 		done
-		[ -n "$have" ] || uci -q batch <<-EOF
+
+		if [ -n "$have" ]; then
+			# The rule survives a keep-settings upgrade, and only port 22
+			# follows the proof. A boot on a router that has never dialled has
+			# to reopen the window.
+			[ "$port" = "22" ] || continue
+			[ "$(uci -q get "firewall.@rule[$have].enabled")" = "$enabled" ] && continue
+			uci -q set "firewall.@rule[$have].enabled=$enabled"
+			uci -q commit firewall
+			continue
+		fi
+
+		uci -q batch <<-EOF
 			add firewall rule
 			set firewall.@rule[-1].name='$want'
 			set firewall.@rule[-1].src='lan'
 			set firewall.@rule[-1].proto='tcp'
 			set firewall.@rule[-1].dest_port='$port'
 			set firewall.@rule[-1].target='REJECT'
+			set firewall.@rule[-1].enabled='$enabled'
 			commit firewall
 		EOF
 	done

@@ -7,18 +7,87 @@
 # is up, so a wrong password or a stale DDNS record does not turn into a
 # request every few seconds from every router.
 #
-# "Up" is read from /tmp/routerplus-tunnel.up, which pppd writes through
-# /etc/ppp/ip-up.d once the tunnel has negotiated an address and ip-down.d
-# removes when it drops. That is the only honest signal: the sstp proto sends
-# an interface-up update to netifd before it has even started sstpc, so
-# netifd reports up: true during every attempt, and an attempt that hangs
-# looks healthy forever.
+# Two files decide what "up" means here.
+#
+#   /tmp/routerplus-tunnel.up
+#	Written by pppd through /etc/ppp/ip-up.d once the tunnel has negotiated
+#	an address, removed by ip-down.d. This is the only honest signal: the
+#	sstp proto tells netifd the interface is up before it has even started
+#	sstpc, so netifd reports up: true during every attempt.
+#
+#   /etc/routerplus/tunnel-proven
+#	Written once, the first time a dial succeeded, naming the tunnel and
+#	server it proved. It proves one negotiation at some time in the past, not
+#	that the tunnel is up now, and it is deliberately gone after a factory
+#	reset. A router whose name or server has changed since is unproven again.
+#
+# The proof is what lets the hook close SSH on the LAN. Until it exists, a
+# router keeps an SSH door open on the LAN for WINDOW seconds after each boot
+# and no longer, so a unit that cannot dial stays reachable by somebody
+# standing in front of it without becoming a standing hole.
 
 IFACE=rp_tunnel
 DEV="sstp-$IFACE"
 MARK=/tmp/routerplus-tunnel.up
+PROVEN=/etc/routerplus/tunnel-proven
+RULE=RouterPlus-NoLanMgmt-22
+# Counted from boot, so a power cycle always opens a fresh window.
+WINDOW=1800
 
 delay=20
+
+uptime_s() {
+	local up _
+	read -r up _ </proc/uptime
+	echo "${up%%.*}"
+}
+
+# $1 = 1 closes the LAN door, 0 opens it. Silent when nothing changes.
+ssh_door() {
+	local i=0 idx=""
+	while uci -q get "firewall.@rule[$i]" >/dev/null 2>&1; do
+		[ "$(uci -q get "firewall.@rule[$i].name")" = "$RULE" ] && idx=$i
+		i=$((i + 1))
+	done
+	[ -n "$idx" ] || return 1
+	[ "$(uci -q get "firewall.@rule[$idx].enabled")" = "$1" ] && return 0
+	uci -q set "firewall.@rule[$idx].enabled=$1" || return 1
+	uci -q commit firewall || return 1
+	/etc/init.d/firewall reload >/dev/null 2>&1
+	if [ "$1" = 1 ]; then
+		logger -t routerplus-tunnel "LAN SSH closed"
+	else
+		logger -t routerplus-tunnel "LAN SSH open"
+	fi
+}
+
+# True when the proof on disk is for the identity this router carries now.
+proven() {
+	[ -f "$PROVEN" ] || return 1
+	[ "$(sed -n 's/^name=//p' "$PROVEN")" = "$(uci -q get "network.$IFACE.username")" ] || return 1
+	[ "$(sed -n 's/^server=//p' "$PROVEN")" = "$(uci -q get "network.$IFACE.server")" ] || return 1
+	return 0
+}
+
+# Record the first successful dial, from what pppd left in the marker.
+record() {
+	local name server lip rip
+	name=$(uci -q get "network.$IFACE.username")
+	server=$(uci -q get "network.$IFACE.server")
+	lip=$(sed -n 's/^local=//p' "$MARK")
+	rip=$(sed -n 's/^remote=//p' "$MARK")
+	mkdir -p "${PROVEN%/*}" || return 1
+	{
+		echo "name=$name"
+		echo "server=$server"
+		echo "local=$lip"
+		echo "remote=$rip"
+		# "at" is only right once NTP has run; uptime_s always is
+		echo "at=$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+		echo "uptime_s=$(uptime_s)"
+	} >"$PROVEN.new" && mv "$PROVEN.new" "$PROVEN" || return 1
+	logger -t routerplus-tunnel "tunnel proved: $server as $name ($lip -> $rip)"
+}
 
 while :; do
 	# The uci-defaults hook writes the interface. If it is not there (the hook
@@ -33,6 +102,8 @@ while :; do
 	if [ -s "$MARK" ] && [ -d "/sys/class/net/$DEV" ]; then
 		# pppd negotiated, and the device is still there.
 		delay=20
+		proven || record
+		ssh_door 1
 	else
 		# Clear the marker first: a pppd that died without running ip-down
 		# must not be able to look like a live tunnel.
@@ -45,6 +116,12 @@ while :; do
 		ubus call network.interface.$IFACE up >/dev/null 2>&1
 		delay=$((delay * 2))
 		[ "$delay" -gt 300 ] && delay=300
+		# The door closes on a router that has never dialled too, after the
+		# window. A loop can be up to one delay long, so the real close lands
+		# within 300 s of the window.
+		if ! proven && [ "$(uptime_s)" -ge "$WINDOW" ]; then
+			ssh_door 1
+		fi
 	fi
 	sleep "$delay"
 done

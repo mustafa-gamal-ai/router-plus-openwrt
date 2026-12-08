@@ -1,0 +1,4 @@
+# The tunnel proof: that this router has dialled at least once, and under
+# which name and server. Kept across a keep-settings sysupgrade so the LAN SSH
+# door stays closed there; gone after a factory reset, which is the point.
+/etc/routerplus

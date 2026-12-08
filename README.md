@@ -78,6 +78,37 @@ WPS is not configured anywhere because `wpad-basic-mbedtls` has no WPS option
 compiled in; the option is absent from the binary, so there is nothing to turn
 off.
 
+## The LAN SSH door, and when it closes
+
+Port 22 is the one rule that is not applied on a fresh overlay. Closing it is
+what makes the tunnel the only way in, and on a router whose tunnel cannot
+come up that leaves nothing at all: no tunnel, no LAN, and only failsafe or a
+factory reset.
+
+So the rule exists from the first boot but starts disabled, and the first
+thing that proves a dial enables it:
+
+- `files/etc/ppp/ip-up.d/50-routerplus-tunnel` writes `/tmp/routerplus-tunnel.up`
+  when pppd has negotiated an address. That is the only signal that says a dial
+  succeeded: the sstp proto sends an interface-up update before it starts
+  sstpc, so netifd's `up` is true during every attempt.
+- `files/usr/sbin/rp-tunnel-keepalive` turns that into
+  `/etc/routerplus/tunnel-proven` and enables the rule. The file names the
+  tunnel and the server it proved, so a router that was renamed or re-pointed
+  is unproven again. It says a negotiation happened at some point, not that the
+  tunnel is up now.
+- A router that has never dialled keeps the door open for 1800 seconds of
+  uptime after each boot and no longer. The supervisor closes it then, so a
+  unit that cannot dial is reachable by somebody standing in front of it for one
+  window per power cycle, and is not a standing hole.
+
+`/etc/routerplus` is listed in `/lib/upgrade/keep.d`, so the door stays closed
+across a keep-settings sysupgrade. A factory reset wipes it, which is the point:
+the router is unproven again because nothing is known about it any more.
+
+LuCI is not part of this. 80 and 443 are closed from the LAN from the first
+boot, so the web UI is tunnel only, and the door above is SSH.
+
 ## Open item: port 22 and the firewall zone
 
 SSH listens on every interface and the firewall closes it: 22, 80 and 443 are
