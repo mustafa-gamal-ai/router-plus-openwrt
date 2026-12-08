@@ -23,16 +23,22 @@ start() {
 	[ -f /etc/config/wireless ] || wifi config >/dev/null 2>&1
 	[ -f /etc/config/wireless ] || return 0
 
+	# Every interface has to still carry the generated name. One renamed
+	# interface means a technician has been here, and then none of them are
+	# ours to take back, not even a second radio that is still stock.
 	stock=0
+	renamed=0
 	n=0
 	while uci -q get "wireless.@wifi-iface[$n]" >/dev/null 2>&1; do
 		ssid=$(uci -q get "wireless.@wifi-iface[$n].ssid")
 		if [ -z "$ssid" ] || [ "$ssid" = "OpenWrt" ]; then
 			stock=1
+		else
+			renamed=1
 		fi
 		n=$((n + 1))
 	done
-	[ "$stock" = "1" ] || return 0
+	[ "$stock" = "1" ] && [ "$renamed" = "0" ] || return 0
 
 	changed=0
 
