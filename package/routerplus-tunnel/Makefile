@@ -30,9 +30,12 @@ endef
 
 define Package/routerplus-tunnel/install
 	$(INSTALL_DIR) $(1)/etc/uci-defaults $(1)/etc/init.d $(1)/usr/sbin
+	$(INSTALL_DIR) $(1)/etc/ppp/ip-up.d $(1)/etc/ppp/ip-down.d
 	$(INSTALL_BIN) ./files/etc/uci-defaults/95-routerplus-tunnel $(1)/etc/uci-defaults/95-routerplus-tunnel
 	$(INSTALL_BIN) ./files/etc/init.d/routerplus-tunnel $(1)/etc/init.d/routerplus-tunnel
 	$(INSTALL_BIN) ./files/usr/sbin/rp-tunnel-keepalive $(1)/usr/sbin/rp-tunnel-keepalive
+	$(INSTALL_BIN) ./files/etc/ppp/ip-up.d/50-routerplus-tunnel $(1)/etc/ppp/ip-up.d/50-routerplus-tunnel
+	$(INSTALL_BIN) ./files/etc/ppp/ip-down.d/50-routerplus-tunnel $(1)/etc/ppp/ip-down.d/50-routerplus-tunnel
 endef
 
 $(eval $(call BuildPackage,routerplus-tunnel))

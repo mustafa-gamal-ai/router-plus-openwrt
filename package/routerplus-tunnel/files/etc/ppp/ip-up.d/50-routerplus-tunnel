@@ -1,0 +1,18 @@
+#!/bin/sh
+# pppd runs this, through /lib/netifd/ppp-up, once the tunnel has negotiated an
+# address. It is the only signal that says a dial really succeeded: the sstp
+# proto tells netifd the interface is up before it has even started sstpc.
+#
+# The marker is in /tmp, so it cannot outlive a reboot, and the supervisor
+# removes it before every re-dial so a pppd that died without running ip-down
+# cannot look like a live tunnel.
+
+[ "$IFNAME" = "sstp-rp_tunnel" ] || exit 0
+
+{
+	printf 'local=%s\n' "$IPLOCAL"
+	printf 'remote=%s\n' "$IPREMOTE"
+} >/tmp/routerplus-tunnel.up.new &&
+	mv /tmp/routerplus-tunnel.up.new /tmp/routerplus-tunnel.up
+
+exit 0

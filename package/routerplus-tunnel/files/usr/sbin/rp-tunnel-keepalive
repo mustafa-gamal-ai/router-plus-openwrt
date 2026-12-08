@@ -3,11 +3,21 @@
 #
 # A router that cannot reach the concentrator is a router nobody can log
 # into, so this never gives up. The wait doubles from 20 s to a 5 minute
-# ceiling while the dial keeps failing and drops back to 20 s once the
-# interface is up, so a wrong password or a stale DDNS record does not turn
-# into a request every few seconds from every router.
+# ceiling while the dial keeps failing and drops back to 20 s once the tunnel
+# is up, so a wrong password or a stale DDNS record does not turn into a
+# request every few seconds from every router.
+#
+# "Up" is read from /tmp/routerplus-tunnel.up, which pppd writes through
+# /etc/ppp/ip-up.d once the tunnel has negotiated an address and ip-down.d
+# removes when it drops. That is the only honest signal: the sstp proto sends
+# an interface-up update to netifd before it has even started sstpc, so
+# netifd reports up: true during every attempt, and an attempt that hangs
+# looks healthy forever.
 
 IFACE=rp_tunnel
+DEV="sstp-$IFACE"
+MARK=/tmp/routerplus-tunnel.up
+
 delay=20
 
 while :; do
@@ -20,13 +30,16 @@ while :; do
 		continue
 	fi
 
-	if ubus call network.interface.$IFACE status 2>/dev/null |
-		grep -q '"up": *true'; then
+	if [ -s "$MARK" ] && [ -d "/sys/class/net/$DEV" ]; then
+		# pppd negotiated, and the device is still there.
 		delay=20
 	else
+		# Clear the marker first: a pppd that died without running ip-down
+		# must not be able to look like a live tunnel.
+		rm -f "$MARK"
 		# down first: an auth failure leaves the interface blocked against
-		# restarts, and only a down clears that. The gap lets netifd finish the
-		# teardown, or the up lands on a dying interface and is dropped.
+		# restarts, and only a down clears that. The gap lets netifd finish
+		# the teardown, or the up lands on a dying interface and is dropped.
 		ubus call network.interface.$IFACE down >/dev/null 2>&1
 		sleep 2
 		ubus call network.interface.$IFACE up >/dev/null 2>&1
