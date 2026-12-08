@@ -24,14 +24,29 @@ TUNNEL_ONLY=1           # 1: no SSH or LuCI from the LAN or the WAN, tunnel only
 # The tunnel name. v2 drew two digits, so only 90 names existed and the
 # server could not tell routers apart. mac gives a name that follows the
 # device and survives every reset.
+# An all-zero address, or one with the locally-administered bit set, is not
+# the device's factory address: a board with a blank ART gets a random one at
+# every boot, and a name built from it would change on every reset. Read the
+# factory value out of ART before trusting the running interface.
+mac_usable() {
+	case "$1" in
+	"" | 000000000000 | ffffffffffff) return 1 ;;
+	esac
+	[ $((0x${1%??????????} & 2)) -eq 0 ] || return 1
+	return 0
+}
+
 tunnel_name() {
 	if [ "$NAME_MODE" = "mac" ]; then
-		for dev in eth0 eth1; do
-			mac=$(cat /sys/class/net/$dev/address 2>/dev/null | tr -d ':')
-			[ ${#mac} -eq 12 ] || continue
+		for mac in \
+			"$(cat /sys/class/net/eth0/address 2>/dev/null | tr -d ':')" \
+			"$(mtd_get_mac_binary art 0x110c 2>/dev/null | tr -d ':')"
+		do
+			mac_usable "$mac" || continue
 			echo "no-config-ap${mac#??????}"
 			return 0
 		done
+		echo "routerplus-tunnel: no stable MAC, not writing the tunnel" >&2
 		return 1
 	fi
 	rnd=$(hexdump -n1 -e '1/1 "%u"' /dev/urandom 2>/dev/null)
