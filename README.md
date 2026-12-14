@@ -32,13 +32,17 @@ that was factory reset or upgraded comes back without anyone touching it.
   re-dial with backoff. netifd never retries a failed proto handler, and a
   router nobody can log into would otherwise stay down.
 
-Three switches at the top of `95-routerplus-tunnel`:
+Two switches at the top of `95-routerplus-tunnel`:
 
 | switch | value | why |
 | --- | --- | --- |
 | `PASSWORD` | `01000` | fixed and identical on every router, by the client's decision. It is in the image. |
 | `NAME_MODE` | `mac` | the tunnel name is derived from the device MAC, so a reset comes back as the same router and the server can tell which one it is. v2 drew two digits, so only 90 names existed and two routers could knock each other off. |
-| `TUNNEL_ONLY` | `1` | no SSH or LuCI from the LAN or the WAN. The tunnel is the only way in. |
+
+There is no switch for the LAN closing. LuCI and SSH are kept off the local network unconditionally, and the only door
+is port 22 on a router that has not dialled yet, open for a window after each boot so a unit whose tunnel never comes up
+is still reachable on its own LAN. It used to sit behind `TUNNEL_ONLY=1`; a mode the client rejected, kept in the file
+as a build-time variable, is a mode somebody flips six months later without knowing why it was rejected.
 
 The interface is written once and left alone, so a keep-settings upgrade keeps
 the router's identity.
