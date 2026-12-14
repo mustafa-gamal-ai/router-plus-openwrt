@@ -9,8 +9,9 @@
 # wiped.
 #
 # It does not dial anything itself: uci-defaults run at START=10, before the
-# network exists. It writes the interface, the zone and the SSH binding, and
-# the supervisor in /etc/init.d/routerplus-tunnel starts the dial.
+# network exists. It writes the interface and the zone, deletes the v2 rules
+# that published SSH and LuCI to the internet, and the supervisor in
+# /etc/init.d/routerplus-tunnel starts the dial.
 
 # ---- decisions still open, one line each --------------------------------
 SERVER="firstconnection.kozow.com"
