@@ -24,6 +24,12 @@ TUNNEL_ONLY=1           # 1: no SSH or LuCI from the LAN or the WAN, tunnel only
 # The tunnel name. v2 drew two digits, so only 90 names existed and the
 # server could not tell routers apart. mac gives a name that follows the
 # device and survives every reset.
+#
+# The string is a CONTRACT with the concentrator: "no-config-ap-" and the last
+# six hex digits of the factory MAC. The CAPL-6000 image writes the same one
+# from its SSTP waiter. Do not widen it or change its shape in one repository
+# alone: a unit from either product line has to be readable by the same server,
+# and a name is the only identity a router presents.
 # An all-zero address, or one with the locally-administered bit set, is not
 # the device's factory address: a board with a blank ART gets a random one at
 # every boot, and a name built from it would change on every reset. Read the
@@ -43,12 +49,16 @@ tunnel_name() {
 			"$(mtd_get_mac_binary art 0x110c 2>/dev/null | tr -d ':')"
 		do
 			mac_usable "$mac" || continue
-			echo "no-config-ap${mac#??????}"
+			echo "no-config-ap-${mac#??????}"
 			return 0
 		done
 		echo "routerplus-tunnel: no stable MAC, not writing the tunnel" >&2
 		return 1
 	fi
+	# The v2 mode, reachable only by setting NAME_MODE above: a random two-digit
+	# name, which is OUTSIDE the contract on purpose. It exists so the old
+	# behaviour can be reproduced, not so it can be shipped - a random name is
+	# not an identity, and a server that parses the shape will not read this one.
 	rnd=$(hexdump -n1 -e '1/1 "%u"' /dev/urandom 2>/dev/null)
 	echo "no-config-ap$(printf '%02d' $((rnd % 90 + 10)))"
 }
