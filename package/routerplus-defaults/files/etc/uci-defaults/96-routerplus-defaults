@@ -14,6 +14,30 @@ HOSTNAME="Router-Plus"
 TIMEZONE="EET-2EEST,M4.5.5/0,M10.5.4/24"
 ZONENAME="Africa/Cairo"
 
+# Root's password, so the box is not open to whoever reaches LuCI first.
+#
+# The image carries one simple password, by the client's decision, and the server's onboarding replaces it with a
+# per-unit one later. Until this block existed there was no default at all on this line: root's password was empty,
+# dropbear refused password logins, and LuCI answered from the LAN with its set-a-password page - so the first person on
+# a cafe network to open the router created the router's credential. OpenWrt's own 50-root-passwd does nothing when the
+# build supplies no password, and this line supplies none.
+#
+# It runs BEFORE the config guards below on purpose: it needs no uci, and a box whose network config is missing is
+# exactly a box somebody will reach for over the LAN.
+#
+# Written only where shadow's root field is empty, which is the same condition the CAPL-6000 image uses. A technician's
+# password, and a per-unit credential the server has already set, are both non-empty and survive - a hook that reset the
+# password on a later boot would be a way back into every unit in the field.
+ROOTPW=01000
+if [ -z "$(awk -F: '$1 == "root" { print $2 }' /etc/shadow)" ]; then
+	if (echo "$ROOTPW"; sleep 1; echo "$ROOTPW") | passwd root >/dev/null 2>&1 &&
+		[ -n "$(awk -F: '$1 == "root" { print $2 }' /etc/shadow)" ]; then
+		logger -t routerplus "root password set from the image default; per-unit rotation is still outstanding"
+	else
+		logger -t routerplus "WARNING: root password is still empty after passwd, this box has no root password"
+	fi
+fi
+
 [ -f /etc/config/network ] || exit 1
 [ -f /etc/config/system ] || exit 1
 
