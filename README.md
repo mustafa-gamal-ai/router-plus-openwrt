@@ -22,8 +22,8 @@ that was factory reset or upgraded comes back without anyone touching it.
   flash, the reset button, and also after a keep-settings sysupgrade, because
   `/etc/init.d/boot` runs every file in `/etc/uci-defaults` from `/rom` and the
   old overlay's deletions do not come back with the backup. It writes
-  `network.rp_tunnel` (proto `sstp`), a firewall zone for it, and the LAN
-  rules that keep LuCI and SSH off the local network. It is idempotent.
+  `network.rp_tunnel` (proto `sstp`) and a firewall zone for it, so the tunnel
+  is reachable. It is idempotent.
 - It deletes the three v2 rules (`Router-Plus-Firewall-22`, `-80`, `-443`,
   each `src '*'`) that published SSH and LuCI to the internet. Those rules were
   also what made the tunnel reachable, so the tunnel zone is created first and
@@ -39,10 +39,10 @@ Two switches at the top of `95-routerplus-tunnel`:
 | `PASSWORD` | `01000` | fixed and identical on every router, by the client's decision. It is in the image. |
 | `NAME_MODE` | `mac` | the tunnel name is derived from the device MAC, so a reset comes back as the same router and the server can tell which one it is. v2 drew two digits, so only 90 names existed and two routers could knock each other off. |
 
-There is no switch for the LAN closing. LuCI and SSH are kept off the local network unconditionally, and the only door
-is port 22 on a router that has not dialled yet, open for a window after each boot so a unit whose tunnel never comes up
-is still reachable on its own LAN. It used to sit behind `TUNNEL_ONLY=1`; a mode the client rejected, kept in the file
-as a build-time variable, is a mode somebody flips six months later without knowing why it was rejected.
+There is no switch for the LAN door and no closing either: LuCI and SSH stay reachable on the local network, because a
+box whose tunnel has failed must still be reachable by whoever is standing in front of it. That was `TUNNEL_ONLY=1`,
+a build-time variable for a mode the client rejected, and a variable is what somebody flips six months later without
+knowing why it was rejected. What guards the door is the per-unit credential, described under "The LAN door" below.
 
 The interface is written once and left alone, so a keep-settings upgrade keeps
 the router's identity.
@@ -82,29 +82,31 @@ WPS is not configured anywhere because `wpad-basic-mbedtls` has no WPS option
 compiled in; the option is absent from the binary, so there is nothing to turn
 off.
 
-## The LAN SSH door, and when it closes
+## The LAN door, and why it is left open
 
-Port 22 is the one rule that is not applied on a fresh overlay. Closing it is
-what makes the tunnel the only way in, and on a router whose tunnel cannot
-come up that leaves nothing at all: no tunnel, no LAN, and only failsafe or a
-factory reset.
+SSH and LuCI stay reachable on the LAN. They used to be closed once a dial had
+succeeded, with a window after each boot for a router that had never dialled -
+tunnel-only with a grace period, and the grace period only covers the unit that
+never dialled. A unit that dialled and then lost its tunnel is reachable only
+through a tunnel that is down, so a customer's router can become a site visit
+because of a firewall rule.
 
-So the rule exists from the first boot but starts disabled, and the first
-thing that proves a dial enables it:
+What guards the door is what is behind it: a unique per-unit root credential,
+set before an image is considered shippable. Closing the LAN door is a
+precondition recorded with that credential work, not a script here - a gate that
+cannot be forgotten in a config.
+
+What the dial still proves is recorded, because it is the only evidence that
+this router has ever negotiated:
 
 - `files/etc/ppp/ip-up.d/50-routerplus-tunnel` writes `/tmp/routerplus-tunnel.up`
   when pppd has negotiated an address. That is the only signal that says a dial
   succeeded: the sstp proto sends an interface-up update before it starts
   sstpc, so netifd's `up` is true during every attempt.
 - `files/usr/sbin/rp-tunnel-keepalive` turns that into
-  `/etc/routerplus/tunnel-proven` and enables the rule. The file names the
-  tunnel and the server it proved, so a router that was renamed or re-pointed
-  is unproven again. It says a negotiation happened at some point, not that the
-  tunnel is up now.
-- A router that has never dialled keeps the door open for 1800 seconds of
-  uptime after each boot and no longer. The supervisor closes it then, so a
-  unit that cannot dial is reachable by somebody standing in front of it for one
-  window per power cycle, and is not a standing hole.
+  `/etc/routerplus/tunnel-proven`, naming the tunnel and the server it proved,
+  so a router that was renamed or re-pointed is unproven again. It says a
+  negotiation happened at some point, not that the tunnel is up now.
 
 `/etc/routerplus` is listed in `/lib/upgrade/keep.d`, so the door stays closed
 across a keep-settings sysupgrade. A factory reset wipes it, which is the point:

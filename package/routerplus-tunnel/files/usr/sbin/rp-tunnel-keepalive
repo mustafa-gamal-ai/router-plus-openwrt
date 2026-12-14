@@ -21,18 +21,19 @@
 #	that the tunnel is up now, and it is deliberately gone after a factory
 #	reset. A router whose name or server has changed since is unproven again.
 #
-# The proof is what lets the hook close SSH on the LAN. Until it exists, a
-# router keeps an SSH door open on the LAN for WINDOW seconds after each boot
-# and no longer, so a unit that cannot dial stays reachable by somebody
-# standing in front of it without becoming a standing hole.
+# The proof used to close SSH on the LAN once a dial succeeded, with a window
+# after each boot for a router that had never dialled. That is tunnel-only with
+# a grace period: after the first dial the box is reachable only through its
+# tunnel, so a tunnel that dies later leaves a unit nobody can reach. The LAN
+# door therefore stays open, and what guards it is a unique per-unit root
+# credential rather than a firewall rule. The proof is still recorded, because
+# it is the only evidence that this router has ever negotiated, and it is
+# written once per identity.
 
 IFACE=rp_tunnel
 DEV="sstp-$IFACE"
 MARK=/tmp/routerplus-tunnel.up
 PROVEN=/etc/routerplus/tunnel-proven
-RULE=RouterPlus-NoLanMgmt-22
-# Counted from boot, so a power cycle always opens a fresh window.
-WINDOW=1800
 
 delay=20
 
@@ -40,25 +41,6 @@ uptime_s() {
 	local up _
 	read -r up _ </proc/uptime
 	echo "${up%%.*}"
-}
-
-# $1 = 1 closes the LAN door, 0 opens it. Silent when nothing changes.
-ssh_door() {
-	local i=0 idx=""
-	while uci -q get "firewall.@rule[$i]" >/dev/null 2>&1; do
-		[ "$(uci -q get "firewall.@rule[$i].name")" = "$RULE" ] && idx=$i
-		i=$((i + 1))
-	done
-	[ -n "$idx" ] || return 1
-	[ "$(uci -q get "firewall.@rule[$idx].enabled")" = "$1" ] && return 0
-	uci -q set "firewall.@rule[$idx].enabled=$1" || return 1
-	uci -q commit firewall || return 1
-	/etc/init.d/firewall reload >/dev/null 2>&1
-	if [ "$1" = 1 ]; then
-		logger -t routerplus-tunnel "LAN SSH closed"
-	else
-		logger -t routerplus-tunnel "LAN SSH open"
-	fi
 }
 
 # True when the proof on disk is for the identity this router carries now.
@@ -103,7 +85,6 @@ while :; do
 		# pppd negotiated, and the device is still there.
 		delay=20
 		proven || record
-		ssh_door 1
 	else
 		# Clear the marker first: a pppd that died without running ip-down
 		# must not be able to look like a live tunnel.
@@ -116,12 +97,6 @@ while :; do
 		ubus call network.interface.$IFACE up >/dev/null 2>&1
 		delay=$((delay * 2))
 		[ "$delay" -gt 300 ] && delay=300
-		# The door closes on a router that has never dialled too, after the
-		# window. A loop can be up to one delay long, so the real close lands
-		# within 300 s of the window.
-		if ! proven && [ "$(uptime_s)" -ge "$WINDOW" ]; then
-			ssh_door 1
-		fi
 	fi
 	sleep "$delay"
 done

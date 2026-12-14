@@ -116,73 +116,22 @@ elif ! uci -q show "firewall.@zone[$zone_idx].network" 2>/dev/null |
 	EOF
 fi
 
-	# The LAN closing is unconditional, and there is no switch for it. It used to be
-	# behind TUNNEL_ONLY=1, a build-time variable: a mode rejected by the client, kept
-	# in the file as a variable, and therefore flippable by whoever found it six months
-	# later without knowing why it was rejected. What stays is the closing itself - the
-	# tunnel is the way in, and the LAN door below is the one exception, open only for
-	# the window after a boot on a router that has never dialled.
-# SSH listens on every interface and the firewall closes it, rather than
-# dropbear being pinned to rp_tunnel. A bind to an interface that is not
-# up is worse than useless: the address it bound to disappears with the
-# tunnel and SSH is then unreachable from anywhere, including the tunnel
-# that comes back later. The firewall is the honest place to close it.
-uci -q delete dropbear.@dropbear[0].Interface >/dev/null 2>&1
-uci -q commit dropbear >/dev/null 2>&1
+# The LAN door is left open, on purpose, and this file no longer closes it.
+#
+# It used to, behind TUNNEL_ONLY=1: LuCI and SSH were REJECTed from the LAN once the tunnel had dialled, with port 22
+# open for a window after a boot on a router that had never dialled. That is tunnel-only with a grace period. After the
+# first successful dial the box is reachable only through its tunnel, so a tunnel that dies at three in the afternoon
+# leaves a unit nobody can reach until it is rebooted or somebody drives to it - and the boot window covers the unit
+# that never dialled, not the one that dialled and then failed. The client's answer to that was no.
+#
+# What protects this door is not closing it, it is what is behind it: a unique per-unit root credential, set before the
+# image is considered shippable. Closing the LAN door is therefore a precondition on that credential, recorded with it,
+# and not a script. If the credential work is not done, the image does not ship - a gate that cannot be forgotten in a
+# config, unlike a boot-time window.
+#
+# The three v2 rules below are a different matter and stay deleted: publishing SSH and LuCI to the internet was never
+# defensible, whatever the LAN does.
 
-# Port 22 is closed only on a router whose tunnel has dialled at least
-# once. Until then the rule exists but starts disabled, so a unit that
-# cannot reach the concentrator keeps an SSH door on the LAN for a window
-# after each boot: the supervisor closes it after WINDOW seconds if no dial
-# succeeds, and the first successful dial closes it at once. Without that,
-# a router whose tunnel never comes up has no way in at all short of
-# failsafe or a factory reset.
-PROVEN=/etc/routerplus/tunnel-proven
-ssh_closed=0
-if [ -f "$PROVEN" ] &&
-	[ "$(sed -n 's/^name=//p' "$PROVEN")" = "$(uci -q get network.rp_tunnel.username)" ] &&
-	[ "$(sed -n 's/^server=//p' "$PROVEN")" = "$(uci -q get network.rp_tunnel.server)" ]; then
-	ssh_closed=1
-fi
-
-# LuCI listens on 0.0.0.0:80 and :443, so close those two from the LAN,
-# and 22 with them so SSH is reachable over a tunnel only.
-# The captive portal is on uspot's own UAM port (3990), not on 80, so
-# this does not touch it. DHCP and DNS stay open.
-for port in 80 443 22; do
-	want="RouterPlus-NoLanMgmt-$port"
-	enabled=1
-	[ "$port" = "22" ] && enabled=$ssh_closed
-
-	have=""
-	i=0
-	while uci -q get "firewall.@rule[$i]" >/dev/null 2>&1; do
-		[ "$(uci -q get "firewall.@rule[$i].name")" = "$want" ] && have=$i
-		i=$((i + 1))
-	done
-
-	if [ -n "$have" ]; then
-		# The rule survives a keep-settings upgrade, and only port 22
-		# follows the proof. A boot on a router that has never dialled has
-		# to reopen the window.
-		[ "$port" = "22" ] || continue
-		[ "$(uci -q get "firewall.@rule[$have].enabled")" = "$enabled" ] && continue
-		uci -q set "firewall.@rule[$have].enabled=$enabled"
-		uci -q commit firewall
-		continue
-	fi
-
-	uci -q batch <<-EOF
-		add firewall rule
-		set firewall.@rule[-1].name='$want'
-		set firewall.@rule[-1].src='lan'
-		set firewall.@rule[-1].proto='tcp'
-		set firewall.@rule[-1].dest_port='$port'
-		set firewall.@rule[-1].target='REJECT'
-		set firewall.@rule[-1].enabled='$enabled'
-		commit firewall
-	EOF
-done
 
 # A router upgraded from v2 still carries the three rules that published SSH
 # and LuCI to the internet. They are also what made the tunnel reachable, so
