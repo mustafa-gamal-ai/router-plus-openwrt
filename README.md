@@ -36,8 +36,12 @@ Two switches at the top of `95-routerplus-tunnel`:
 
 | switch | value | why |
 | --- | --- | --- |
-| `PASSWORD` | `01000` | fixed and identical on every router, by the client's decision. It is in the image. |
+| `PASSWORD` | `01000` | fixed and identical on every router, by the client's decision. It is in the image, and `96-routerplus-defaults` writes it as root's password on first boot only, where shadow's root field is empty. |
 | `NAME_MODE` | `mac` | the tunnel name is derived from the device MAC, so a reset comes back as the same router and the server can tell which one it is. v2 drew two digits, so only 90 names existed and two routers could knock each other off. |
+
+**A unit still carrying the image default is not shippable until the per-unit rotation lands.** That is a gate, not a
+value: the default exists so a router is not open to whoever reaches LuCI first, and the server's onboarding replaces it
+with a credential unique to that unit. Until it does, the unit carries a password every other unit carries.
 
 There is no switch for the LAN door and no closing either: LuCI and SSH stay reachable on the local network, because a
 box whose tunnel has failed must still be reachable by whoever is standing in front of it. That was `TUNNEL_ONLY=1`,

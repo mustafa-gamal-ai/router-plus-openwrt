@@ -28,15 +28,27 @@ ZONENAME="Africa/Cairo"
 # Written only where shadow's root field is empty, which is the same condition the CAPL-6000 image uses. A technician's
 # password, and a per-unit credential the server has already set, are both non-empty and survive - a hook that reset the
 # password on a later boot would be a way back into every unit in the field.
+# Three outcomes, and each one says which it was, because the silent branch is the one that bites a year later:
+#   empty field  - write the default and say rotation is outstanding;
+#   a hash       - somebody's password, technician or server, and it is left alone with nothing to say;
+#   a locked one - "!" or "*": a person deliberately disabled password login, so writing the default over it would
+#                  unlock an account somebody chose to lock. Left alone, and logged, so a build that changes its shadow
+#                  is findable in the unit's own log rather than by somebody driving to a cafe.
 ROOTPW=01000
-if [ -z "$(awk -F: '$1 == "root" { print $2 }' /etc/shadow)" ]; then
+rootfield=$(awk -F: '$1 == "root" { print $2 }' /etc/shadow)
+case "$rootfield" in
+"")
 	if (echo "$ROOTPW"; sleep 1; echo "$ROOTPW") | passwd root >/dev/null 2>&1 &&
 		[ -n "$(awk -F: '$1 == "root" { print $2 }' /etc/shadow)" ]; then
 		logger -t routerplus "root password set from the image default; per-unit rotation is still outstanding"
 	else
 		logger -t routerplus "WARNING: root password is still empty after passwd, this box has no root password"
 	fi
-fi
+	;;
+"!" | "*" | "!"* | "*"*)
+	logger -t routerplus "root account is locked in /etc/shadow; no default password written"
+	;;
+esac
 
 [ -f /etc/config/network ] || exit 1
 [ -f /etc/config/system ] || exit 1
