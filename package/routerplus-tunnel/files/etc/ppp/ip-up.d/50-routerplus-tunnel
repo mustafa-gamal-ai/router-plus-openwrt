@@ -15,4 +15,14 @@
 } >/tmp/routerplus-tunnel.up.new &&
 	mv /tmp/routerplus-tunnel.up.new /tmp/routerplus-tunnel.up
 
+# The API reaches this router's tunnel address from ONE address on the server side, over the WireGuard transit between the
+# VPS and the concentrator. This router has no route to it, so a reply to that address follows the default route and dies in
+# the internet: the server opens the TCP connection, never sees the answer, and reports CONNECT_TIMEOUT against a router
+# that is perfectly healthy. Send that one host into the tunnel, and do it on every dial so it survives a reboot and a
+# redial with no persistence trick. A /32 because it is one host, not our internal network.
+#
+# replace first, add as the fallback: busybox ip does not always have replace, and a redial can leave the route behind.
+ip route replace 10.250.77.1/32 dev "$IFNAME" 2>/dev/null ||
+	ip route add 10.250.77.1/32 dev "$IFNAME" 2>/dev/null
+
 exit 0
