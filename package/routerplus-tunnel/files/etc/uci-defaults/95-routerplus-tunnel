@@ -71,6 +71,16 @@ tunnel_name() {
 # out, and peerdns 0 stops it from overwriting the site's resolv.conf. The
 # dial itself resolves the DDNS name through the site's own DNS, and the
 # supervisor retries when that is not up yet.
+#
+# mtu/mru 1400 are not tunable either. SSTP carries PPP inside TLS inside TCP,
+# so a packet leaving through the tunnel is about 67 bytes bigger on the wire
+# than its payload (outer IPv4 20 + TCP 20 + TLS record 5 + AEAD tag 16 + SSTP
+# header 4 + PPP 2), and pppd's own 1500 cannot fit any 1500-byte outer path:
+# both ends advertise MSS 1460 and the first segment past ~1433 is dropped with
+# nothing telling the sender, which reads as a session that stalls right after
+# the SSH banner. 1400 needs an outer path of at least 1467, which holds on
+# Ethernet 1500, PPPoE 1492 and an IPv6 outer path at 1500. Written once with
+# the interface, so an older unit's own config is left alone.
 if ! uci -q get network.rp_tunnel >/dev/null; then
 	name=$(tunnel_name) || exit 1
 	uci -q batch <<-EOF
@@ -82,7 +92,8 @@ if ! uci -q get network.rp_tunnel >/dev/null; then
 		set network.rp_tunnel.defaultroute='0'
 		set network.rp_tunnel.peerdns='0'
 		set network.rp_tunnel.sstp_options='--save-server-route'
-		set network.rp_tunnel.pppd_options='nodefaultroute'
+		set network.rp_tunnel.mtu='1400'
+		set network.rp_tunnel.pppd_options='nodefaultroute mtu 1400 mru 1400'
 		set network.rp_tunnel.auto='1'
 		commit network
 	EOF
